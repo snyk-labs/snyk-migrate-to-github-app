@@ -14,7 +14,7 @@ from typing_extensions import Annotated
 
 SNYK_V1_API_BASE_URL        = 'https://snyk.io/api/v1'
 SNYK_V1_API_BASE_URL_AU     = 'https://api.au.snyk.io/v1'
-SNYK_V1_API_BASE_URL_EU     = 'https://api.eu.snyk.io/v1/'
+SNYK_V1_API_BASE_URL_EU     = 'https://api.eu.snyk.io/v1'
 SNYK_REST_API_BASE_URL      = 'https://api.snyk.io'
 SNYK_REST_API_BASE_URL_AU   = 'https://api.au.snyk.io'
 SNYK_REST_API_BASE_URL_EU   = 'https://api.eu.snyk.io'
@@ -66,6 +66,11 @@ def main(
             bool,
             typer.Option(
                 help="Migrate to github-server-app, Defaults to False (github-cloud-app)")] = False,
+    ignore_ssl:
+        Annotated[
+            bool,
+            typer.Option(
+                help='Ignore SSL certificate verification')] = False,
     verbose: bool = False):
     """CLI Tool to help you migrate your targets from the GitHub or GitHub Enterprise integration to the new GitHub App Integration
     """
@@ -77,18 +82,18 @@ def main(
         print("Must me either 'eu' or 'au'")
         return
 
-    if verify_org_integrations(snyk_token, org_id, github_server_app=github_server_app, tenant=tenant):
-        targets = get_all_targets(snyk_token, org_id, tenant=tenant)
+    if verify_org_integrations(snyk_token, org_id, github_server_app=github_server_app, tenant=tenant, ignore_ssl=ignore_ssl):
+        targets = get_all_targets(snyk_token, org_id, tenant=tenant, ignore_ssl=ignore_ssl)
 
         if include_github_targets:
-            targets.extend(get_all_targets(snyk_token, org_id, origin='github', tenant=tenant))
+            targets.extend(get_all_targets(snyk_token, org_id, origin='github', tenant=tenant, ignore_ssl=ignore_ssl))
 
         if (dry_run):
             dry_run_targets(targets)
         else:
-            migrate_targets(snyk_token, org_id, targets, github_server_app=github_server_app, tenant=tenant)
+            migrate_targets(snyk_token, org_id, targets, github_server_app=github_server_app, tenant=tenant, ignore_ssl=ignore_ssl)
 
-def verify_org_integrations(snyk_token, org_id, github_server_app=False, tenant=''):
+def verify_org_integrations(snyk_token, org_id, github_server_app=False, tenant='', ignore_ssl=False):
     """Helper function to make sure the Snyk Organization has the relevant github integrations set up
 
     Args:
@@ -118,17 +123,27 @@ def verify_org_integrations(snyk_token, org_id, github_server_app=False, tenant=
             'GET',
             url,
             headers=headers,
-            timeout=SNYK_API_TIMEOUT_DEFAULT
+            timeout=SNYK_API_TIMEOUT_DEFAULT,
+            verify=not ignore_ssl
         )
-    except requests.ConnectionError:
-        print(f"Unable to connect to {base_url}")
+    except requests.ConnectionError as e:
+        print(f"Unable to connect to {base_url}: {e}")
         return False
     else:
         if response.status_code != 200:
-            print(f"Unable to retrieve integrations for Snyk org: {org_id}, reason: {response.status_code}")
+            request_id = response.headers.get('snyk-request-id', 'N/A')
+            print(f"Unable to retrieve integrations for Snyk org: {org_id}, reason: {response.status_code}, request ID: {request_id}")
+            # Include response body for easier debugging
+            print(f"Response body: {response.text}")
             return False
 
-        integrations = json.loads(response.content)
+        # Safely parse JSON and handle unexpected/empty content
+        try:
+            integrations = response.json()
+        except ValueError:
+            print(f"Received invalid JSON when retrieving integrations for org: {org_id}")
+            print(f"Response body: {response.text}")
+            return False
 
         if ('github-enterprise' not in integrations and
             'github' not in integrations):
@@ -146,7 +161,7 @@ def verify_org_integrations(snyk_token, org_id, github_server_app=False, tenant=
 
         return True
 
-def get_all_targets(snyk_token, org_id, origin='github-enterprise', tenant=''):
+def get_all_targets(snyk_token, org_id, origin='github-enterprise', tenant='', ignore_ssl=False):
     """Helper function to retrieve targets in an org
 
     Args:
@@ -179,14 +194,25 @@ def get_all_targets(snyk_token, org_id, origin='github-enterprise', tenant=''):
             'GET',
             url,
             headers=headers,
-            timeout=SNYK_API_TIMEOUT_DEFAULT)
+            timeout=SNYK_API_TIMEOUT_DEFAULT,
+            verify=not ignore_ssl)
 
-        response_json = json.loads(response.content)
+        # Handle non-200 responses before attempting to parse JSON
+        if response.status_code != 200:
+            print(f"Unable to retrieve targets for Snyk org: {org_id}, reason: {response.status_code}")
+            return targets
+
+        # Safely parse JSON and handle unexpected/empty content
+        try:
+            response_json = response.json()
+        except ValueError:
+            print(f"Received invalid JSON when retrieving targets for org: {org_id}")
+            return targets
 
         if 'data' in response_json:
             targets = targets + response_json['data']
 
-        if 'next' not in response_json['links'] or response_json['links']['next'] == '':
+        if 'next' not in response_json.get('links', {}) or response_json['links'].get('next', '') == '':
             break
         url = f"{base_url}/{response_json['links']['next']}"
 
@@ -204,7 +230,7 @@ def dry_run_targets(targets):
     print()
     print(f"Total Targets: {len(targets)}")
 
-def migrate_targets(snyk_token, org_id, targets, github_server_app=False, tenant=''):
+def migrate_targets(snyk_token, org_id, targets, github_server_app=False, tenant='', ignore_ssl=False):
     """Helper function to migrate list of github and github-enterprise targets to github-cloud-app
 
     Args:
@@ -249,14 +275,18 @@ def migrate_targets(snyk_token, org_id, targets, github_server_app=False, tenant
             url,
             headers=headers,
             data=body,
-            timeout=SNYK_API_TIMEOUT_DEFAULT)
+            timeout=SNYK_API_TIMEOUT_DEFAULT,
+            verify=not ignore_ssl)
 
         if response.status_code == 200:
             print(f"Migrated target: {target['id']} {target['attributes']['display_name']} to {source_type}")
         elif response.status_code == 409:
             print(f"Unable to migrate target: {target['id']} {target['attributes']['display_name']} to {source_type} because it has already been migrated")
         else:
-            print(f"Unable to migrate target: {target['id']} {target['attributes']['display_name']} to {source_type}, reason: {response.status_code}, request ID: {response.headers['snyk-request-id']}")
+            request_id = response.headers.get('snyk-request-id', 'N/A')
+            print(f"Unable to migrate target: {target['id']} {target['attributes']['display_name']} to {source_type}, reason: {response.status_code}, request ID: {request_id}")
+            # Include response body to aid debugging
+            print(f"Response body: {response.text}")
 
 def run():
     """Run the defined typer CLI app

@@ -12,7 +12,7 @@ from typing_extensions import Annotated
 
 # ===== CONSTANTS =====
 
-SNYK_V1_API_BASE_URL        = 'https://snyk.io/api/v1'
+SNYK_V1_API_BASE_URL        = 'https://api.snyk.io/v1'
 SNYK_V1_API_BASE_URL_AU     = 'https://api.au.snyk.io/v1'
 SNYK_V1_API_BASE_URL_EU     = 'https://api.eu.snyk.io/v1/'
 SNYK_REST_API_BASE_URL      = 'https://api.snyk.io'

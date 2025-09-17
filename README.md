@@ -91,3 +91,15 @@ By default, only targets imported with the *GitHub Enterprise* integration will 
 ```shell
 snyk-migrate-to-github-app <ORG_ID> <SNYK_TOKEN> --include-github-targets
 ```
+
+
+### Ignore SSL verification
+
+If you need to disable TLS certificate verification (for example, when running against a proxy or a local testing environment with self-signed certs), the CLI provides the `--ignore-ssl` flag. When set, the tool will skip certificate verification for HTTPS requests.
+
+Warning: Disabling SSL verification is insecure and should only be used for testing or troubleshooting. Do not use `--ignore-ssl` in production environments where sensitive data or real API tokens are in use.
+
+```shell
+# Run without TLS verification (insecure)
+snyk-migrate-to-github-app <ORG_ID> <SNYK_TOKEN> --ignore-ssl --dry-run
+```
